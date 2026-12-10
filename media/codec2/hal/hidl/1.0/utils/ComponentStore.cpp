@@ -127,30 +127,42 @@ struct ComponentStore::StoreParameterCache : public ParameterCache {
     }
 };
 
+#ifdef __BIONIC__
+// Prebuilt vendor Codec2 services, such as vendor.qti.media.c2@1.0-service or
+// Dolby's dolbycodec2, do "new ComponentStore(store)" against this library.
+// The allocation size is compiled into those binaries: 264 bytes on LP64 and
+// 100 bytes on ILP32, the size this class had before the MultiAccessUnit
+// reflector was added. A larger class makes the constructor write past the
+// end of their allocation and corrupt the heap.
+static_assert(sizeof(ComponentStore) == (sizeof(void*) == 8 ? 264 : 100),
+              "ComponentStore must keep the size prebuilt vendor services allocate");
+#endif
+
 ComponentStore::ComponentStore(const std::shared_ptr<C2ComponentStore>& store)
       : mConfigurable{new CachedConfigurable(std::make_unique<StoreIntf>(store))},
         mParameterCache{std::make_shared<StoreParameterCache>(this)},
-        mStore{store} {
+        mStore{store},
+        mReflectors{std::make_shared<Reflectors>()} {
 
     std::shared_ptr<C2ComponentStore> platformStore = android::GetCodec2PlatformComponentStore();
     SetPreferredCodec2ComponentStore(store);
 
     // Retrieve struct descriptors
-    mParamReflectors.push_back(mStore->getParamReflector());
+    mReflectors->param.push_back(mStore->getParamReflector());
 #ifndef __ANDROID_APEX__
     std::shared_ptr<C2ParamReflector> paramReflector =
         GetFilterWrapper()->getParamReflector();
     if (paramReflector != nullptr) {
         ALOGD("[%s] added param reflector from filter wrapper", mStore->getName().c_str());
-        mParamReflectors.push_back(paramReflector);
+        mReflectors->param.push_back(paramReflector);
     }
 #endif
 
     // MultiAccessUnit reflector helper is allocated once per store.
     // All components in this store can reuse this reflector helper.
     std::shared_ptr<C2ReflectorHelper> helper = std::make_shared<C2ReflectorHelper>();
-    mParamReflectors.push_back(helper);
-    mMultiAccessUnitReflector = helper;
+    mReflectors->param.push_back(helper);
+    mReflectors->multiAccessUnit = helper;
 
     // Retrieve supported parameters from store
     using namespace std::placeholders;
@@ -234,7 +246,7 @@ std::shared_ptr<MultiAccessUnitInterface> ComponentStore::tryCreateMultiAccessUn
         if (!isComponentSupportsLargeAudioFrame) {
             multiAccessUnitIntf = std::make_shared<MultiAccessUnitInterface>(
                     c2interface,
-                    mMultiAccessUnitReflector);
+                    mReflectors->multiAccessUnit);
         }
     }
     return multiAccessUnitIntf;
@@ -390,7 +402,7 @@ Return<sp<IConfigurable>> ComponentStore::getConfigurable() {
 }
 
 std::shared_ptr<C2StructDescriptor> ComponentStore::describe(const C2Param::CoreIndex &index) {
-    for (const std::shared_ptr<C2ParamReflector> &reflector : mParamReflectors) {
+    for (const std::shared_ptr<C2ParamReflector> &reflector : mReflectors->param) {
         std::shared_ptr<C2StructDescriptor> desc = reflector->describe(index);
         if (desc) {
             return desc;

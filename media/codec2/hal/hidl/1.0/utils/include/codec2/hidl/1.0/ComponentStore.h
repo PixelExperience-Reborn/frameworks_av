@@ -124,15 +124,28 @@ protected:
     // Does bookkeeping for an interface that has been loaded.
     void onInterfaceLoaded(const std::shared_ptr<C2ComponentInterface> &intf);
 
-    // describe from mParamReflectors
+    // describe from mReflectors->param
     std::shared_ptr<C2StructDescriptor> describe(const C2Param::CoreIndex &index);
 
     c2_status_t mInit;
     std::shared_ptr<C2ComponentStore> mStore;
-    std::vector<std::shared_ptr<C2ParamReflector>> mParamReflectors;
 
-    // Reflector helper for MultiAccessUnitHelper
-    std::shared_ptr<C2ReflectorHelper> mMultiAccessUnitReflector;
+    // Parameter reflectors of the store, the filter wrapper and the
+    // MultiAccessUnit helper.
+    //
+    // They live behind a single shared_ptr so that the size of this class and
+    // the offsets of its members stay as they were before the MultiAccessUnit
+    // reflector was added. Prebuilt vendor Codec2 services allocate this
+    // object themselves with the size they were built with and then call the
+    // constructor, so growing this class makes the constructor write past the
+    // end of their allocation. See the static_assert in ComponentStore.cpp.
+    struct Reflectors {
+        std::vector<std::shared_ptr<C2ParamReflector>> param;
+
+        // Reflector helper for MultiAccessUnitHelper
+        std::shared_ptr<C2ReflectorHelper> multiAccessUnit;
+    };
+    std::shared_ptr<Reflectors> mReflectors;
 
     std::map<C2Param::CoreIndex, std::shared_ptr<C2StructDescriptor>> mStructDescriptors;
     std::set<C2Param::CoreIndex> mUnsupportedStructDescriptors;
