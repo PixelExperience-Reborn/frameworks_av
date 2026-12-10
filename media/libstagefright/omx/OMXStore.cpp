@@ -63,6 +63,12 @@ OMXStore::~OMXStore() {
 
 void OMXStore::addVendorPlugin() {
     addPlugin("libstagefrighthw.so");
+
+    // Qualcomm devices with Dolby Audio Processing (DAX) ship the Dolby
+    // AC-3, E-AC-3 (JOC) and AC-4 decoders as a separate vendor OMX plugin.
+    if (::android::base::GetBoolProperty("ro.vendor.audio.dolby.dax.support", false)) {
+        addPlugin("libstagefrightdolby.so");
+    }
 }
 
 void OMXStore::addPlatformPlugin() {
