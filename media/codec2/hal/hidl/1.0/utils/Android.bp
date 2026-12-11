@@ -71,6 +71,9 @@ cc_library {
         "ComponentStore.cpp",
         "Configurable.cpp",
         "InputBufferManager.cpp",
+        // PixelExperience-Reborn: objcpy(WorkBundle*) under its name before Android 15,
+        // for vendor prebuilts.
+        "LegacyBufferPoolSender.cpp",
         "types.cpp",
     ],
 
