@@ -1407,6 +1407,24 @@ void ThreadBase::checkSuspendOnEffectEnabled(bool enabled,
                                                            bool threadLocked)
 NO_THREAD_SAFETY_ANALYSIS  // manual locking
 {
+    // Devices with Dolby Audio Processing (DAX) follow the HyperOS audioserver here: it only
+    // logs and never suspends the AUDIO_SESSION_OUTPUT_MIX effects. Every music session gets
+    // the vendor "Volume listener for Music" (music_helper) post processing effect, so
+    // suspending the global effects would keep the Dolby effect on session 0 suspended for
+    // as long as music plays.
+    static const bool kKeepGlobalEffects =
+            property_get_bool("ro.vendor.audio.dolby.dax.support", false /* default_value */);
+    if (kKeepGlobalEffects) {
+        if (threadLocked) {
+            ALOGV("%s(): enable=%d, sessionId=%d", __func__, enabled, sessionId);
+            return;
+        }
+        mutex().lock();
+        ALOGV("%s(): enable=%d, sessionId=%d", __func__, enabled, sessionId);
+        mutex().unlock();
+        return;
+    }
+
     if (!threadLocked) {
         mutex().lock();
     }
