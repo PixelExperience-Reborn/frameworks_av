@@ -96,6 +96,18 @@ constexpr uint32_t kSourceMemoryMapSize = 16;
 // than making it non-blocking. Do not change this value.
 const static size_t kDequeueTimeoutNs = 0;
 
+// Qualcomm hardware decoders stop asking for output buffers when they have
+// waited max_retry_alloc_output_timeout (10 s in video_system_specs.json)
+// since the last input buffer was queued. See feedInputBufferIfAvailable().
+constexpr uint64_t kPipelinePausedTimeoutMs = 500;
+// At most one dummy work per this period.
+constexpr uint64_t kDummyWorkIntervalMs = 100;
+
+static uint64_t steadyNowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+            PipelineWatcher::Clock::now().time_since_epoch()).count();
+}
+
 static bool areRenderMetricsEnabled() {
     std::string v = GetServerConfigurableFlag("media_native", "render_metrics_enabled", "false");
     return v == "true";
@@ -443,6 +455,8 @@ void CCodecBufferChannel::setComponent(
     std::atomic_store(&mComponent, component);
     mComponentName = component->getName() + StringPrintf("#%d", int(uintptr_t(component.get()) % 997));
     mName = mComponentName.c_str();
+    const std::string &name = component->getName();
+    mIsHWDecoder = name.rfind("c2.qti.", 0) == 0 && name.find(".decoder") != std::string::npos;
 }
 
 status_t CCodecBufferChannel::setInputSurface(
@@ -1439,6 +1453,20 @@ status_t CCodecBufferChannel::queueSecureInputBuffers(
     return queueInputBufferInternal(buffer, block, {}, bufferSize);
 }
 
+void CCodecBufferChannel::queueDummyWork() {
+    std::shared_ptr<Codec2Client::Component> comp = std::atomic_load(&mComponent);
+    if (!comp) {
+        return;
+    }
+    // An empty work flagged FLAG_DROP_FRAME: the Qualcomm HAL takes it as a
+    // request to resume the output buffer allocation and drops it.
+    std::unique_ptr<C2Work> work(new C2Work);
+    work->input.flags = C2FrameData::FLAG_DROP_FRAME;
+    std::list<std::unique_ptr<C2Work>> items;
+    items.push_back(std::move(work));
+    (void)comp->queue(&items);
+}
+
 void CCodecBufferChannel::feedInputBufferIfAvailable() {
     QueueGuard guard(mSync);
     if (!guard.isRunning()) {
@@ -1446,6 +1474,35 @@ void CCodecBufferChannel::feedInputBufferIfAvailable() {
         return;
     }
     feedInputBufferIfAvailableInternal();
+
+    // Workaround of Qualcomm's QSSI frameworks/av for its hardware decoders.
+    // While the client holds the decoded buffers (playback paused), the
+    // decoder cannot dequeue from the output surface and, 10 s after the last
+    // input buffer, it stops trying. The pipeline is then full of works whose
+    // input is released, so no input buffer is offered either, and on a HIDL
+    // HAL without surface sync nothing tells the decoder that buffers came
+    // back: the picture stays frozen until a flush. When buffers move again
+    // (render, discard, work done) but no input buffer could be offered for
+    // kPipelinePausedTimeoutMs, queue a dummy work; the HAL then resumes the
+    // allocation ("received a dummy work, let's wake up codec output buffer
+    // allocation").
+    if (mIsHWDecoder) {
+        bool queueDummy = false;
+        {
+            std::lock_guard<std::mutex> tsLock(mTsLock);
+            uint64_t now = steadyNowMs();
+            if (now - mLastInputBufferAvailableTs > kPipelinePausedTimeoutMs
+                    && now - mLastDummyWorkTs > kDummyWorkIntervalMs) {
+                mLastDummyWorkTs = now;
+                queueDummy = true;
+            }
+        }
+        if (queueDummy) {
+            ALOGV("[%s] no input buffer for %llums; queueing a dummy work", mName,
+                  (unsigned long long)kPipelinePausedTimeoutMs);
+            queueDummyWork();
+        }
+    }
 }
 
 void CCodecBufferChannel::feedInputBufferIfAvailableInternal() {
@@ -1497,6 +1554,10 @@ void CCodecBufferChannel::feedInputBufferIfAvailableInternal() {
                 ALOGV("[%s] no new buffer available", mName);
                 break;
             }
+        }
+        if (mIsHWDecoder) {
+            std::lock_guard<std::mutex> tsLock(mTsLock);
+            mLastInputBufferAvailableTs = steadyNowMs();
         }
         ALOGV("[%s] new input index = %zu [%p]", mName, index, inBuffer.get());
         mCallback->onInputBufferAvailable(index, inBuffer);
@@ -2600,6 +2661,11 @@ status_t CCodecBufferChannel::requestInitialInputBuffers(
         clientInputBuffers.erase(minIndex);
     }
 
+    if (mIsHWDecoder && !clientInputBuffers.empty()) {
+        std::lock_guard<std::mutex> tsLock(mTsLock);
+        mLastInputBufferAvailableTs = steadyNowMs();
+    }
+
     for (const auto &[index, buffer] : clientInputBuffers) {
         mCallback->onInputBufferAvailable(index, buffer);
     }
@@ -2782,6 +2848,17 @@ bool CCodecBufferChannel::handleWork(
         if (!output->buffers) {
             return false;
         }
+    }
+
+    // The dummy work of feedInputBufferIfAvailable() comes back without
+    // worklets (C2_OMITTED, or C2_NOT_FOUND from a HAL without its support):
+    // it carries nothing to report and must not reach the error path below.
+    if (mIsHWDecoder && (work->input.flags & C2FrameData::FLAG_DROP_FRAME)
+            && work->input.buffers.empty()
+            && (work->worklets.empty() || work->result == C2_OMITTED
+                    || work->result == C2_NOT_FOUND)) {
+        ALOGV("[%s] dummy work returned (%d); omitted.", mName, work->result);
+        return false;
     }
 
     // Whether the output buffer should be reported to the client or not.

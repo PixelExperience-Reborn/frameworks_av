@@ -21,6 +21,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <vector>
 #include <span>
 
@@ -322,6 +323,7 @@ private:
 
     void feedInputBufferIfAvailable();
     void feedInputBufferIfAvailableInternal();
+    void queueDummyWork();
     status_t queueInputBufferInternal(sp<MediaCodecBuffer> buffer,
                                       std::shared_ptr<C2LinearBlock> encryptedBlock = nullptr,
                                       std::vector<std::shared_ptr<C2Info>> c2Infos = {},
@@ -438,6 +440,15 @@ private:
 
     std::atomic_bool mInputMetEos;
     std::once_flag mRenderWarningFlag;
+
+    // Qualcomm hardware decoders (c2.qti.*.decoder*) on HIDL Codec2 HALs:
+    // see feedInputBufferIfAvailable().
+    std::atomic_bool mIsHWDecoder{false};
+    std::mutex mTsLock;
+    // Times (steady clock, ms) when an input buffer was last offered to the
+    // client and when a dummy work was last queued; guarded by mTsLock.
+    uint64_t mLastInputBufferAvailableTs = 0u;
+    uint64_t mLastDummyWorkTs = 0u;
 
     sp<ICrypto> mCrypto;
     sp<IDescrambler> mDescrambler;
