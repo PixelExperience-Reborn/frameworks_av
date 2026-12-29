@@ -264,6 +264,19 @@ cc_fuzz {
 }
 
 cc_fuzz {
+    name: "C2FuzzerAlacDec",
+    defaults: ["C2Fuzzer-defaults-shipped"],
+
+    cflags: [
+        "-DC2COMPONENTNAME=\"c2.android.alac.decoder\"",
+    ],
+
+    static_libs: [
+        "libcodec2_soft_alacdec",
+    ],
+}
+
+cc_fuzz {
     name: "C2FuzzerFlacDec",
     defaults: ["C2Fuzzer-defaults-shipped"],
 

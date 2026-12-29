@@ -1275,6 +1275,7 @@ C2PlatformComponentStore::C2PlatformComponentStore()
     emplace("libcodec2_soft_aacdec.so");
     emplace("libcodec2_soft_aacenc.so");
     emplace("libcodec2_soft_xheaacenc.so");
+    emplace("libcodec2_soft_alacdec.so");
     emplace("libcodec2_soft_amrnbdec.so");
     emplace("libcodec2_soft_amrnbenc.so");
     emplace("libcodec2_soft_amrwbdec.so");

@@ -37,6 +37,7 @@
 #include <media/stagefright/foundation/avc_utils.h>
 #include <media/stagefright/MediaBuffer.h>
 #include <media/stagefright/MediaCodec.h>
+#include <media/stagefright/MediaCodecConstants.h>
 #include <media/stagefright/MediaDefs.h>
 #include <media/stagefright/MediaErrors.h>
 #include <media/stagefright/SurfaceUtils.h>
@@ -383,6 +384,16 @@ void NuPlayer::Decoder::onConfigure(const sp<AMessage> &format) {
     mIsEncryptedObservedEarlier = mIsEncryptedObservedEarlier || mIsEncrypted;
     ALOGV("onConfigure mCrypto: %p (%d)  mIsSecure: %d",
             crypto.get(), (crypto != NULL ? crypto->getStrongCount() : 0), mIsSecure);
+
+    // The ALAC decoder puts out 16 bits unless it is asked for more. The extractors of FLAC and WAV
+    // choose float for the same reason.
+    int32_t bitsPerSample;
+    int32_t pcmEncoding;
+    if (!strcasecmp(MEDIA_MIMETYPE_AUDIO_ALAC, mime.c_str())
+            && format->findInt32("bits-per-sample", &bitsPerSample) && bitsPerSample > 16
+            && !format->findInt32(KEY_PCM_ENCODING, &pcmEncoding)) {
+        format->setInt32(KEY_PCM_ENCODING, kAudioEncodingPcmFloat);
+    }
 
     err = mCodec->configure(
             format, mSurface, crypto, 0 /* flags */);

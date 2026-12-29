@@ -109,6 +109,12 @@
             <Limit name="bitrate" range="1-21000000" />
             <Attribute name="software-codec" />
         </MediaCodec>
+        <MediaCodec name="c2.android.alac.decoder" type="audio/alac">
+            <Limit name="channel-count" max="8" />
+            <Limit name="sample-rate" ranges="1-384000" />
+            <Limit name="bitrate" range="1-100000000" />
+            <Attribute name="software-codec" />
+        </MediaCodec>
         <MediaCodec name="c2.android.gsm.decoder" type="audio/gsm" domain="telephony">
             <Alias name="OMX.google.gsm.decoder" />
             <Limit name="channel-count" max="1" />

@@ -2858,6 +2858,11 @@ bool canOffloadStream(const sp<MetaData>& meta, bool hasVideo,
         && strcasecmp(mime, MEDIA_MIMETYPE_AUDIO_OPUS) == 0) {
         return false;
     }
+    // A DSP cannot decode ALAC without the magic cookie, and sendMetaDataToHal() does not send it.
+    if (meta != nullptr && meta->findCString(kKeyMIMEType, &mime)
+        && strcasecmp(mime, MEDIA_MIMETYPE_AUDIO_ALAC) == 0) {
+        return false;
+    }
     if (OK != getAudioOffloadInfo(meta, hasVideo, isStreaming, streamType, &info)) {
         return false;
     }
